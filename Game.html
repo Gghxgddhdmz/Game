@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>عدّاء الصحراء</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 14px;
+      color: white;
+      font-family: system-ui, sans-serif;
+      background: linear-gradient(#101b36, #28375b);
+    }
+
+    .game-wrap { width: min(900px, 100%); }
+
+    h1 { margin: 0 0 10px; text-align: center; font-size: 25px; }
+
+    .panel {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      color: #e7efff;
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      border: 2px solid #7185ad;
+      border-radius: 14px;
+      background: #9bd8ee;
+      box-shadow: 0 14px 40px #0006;
+      touch-action: manipulation;
+    }
+
+    .help { margin: 10px 0 0; text-align: center; color: #d1dcf3; }
+
+    button {
+      display: block;
+      width: 100%;
+      min-height: 56px;
+      margin: 10px auto 0;
+      padding: 10px 22px;
+      border: 0;
+      border-radius: 10px;
+      color: #18213a;
+      background: #ffd166;
+      font: inherit;
+      font-size: 20px;
+      font-weight: 800;
+      cursor: pointer;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #restart {
+      min-height: 46px;
+      margin-top: 8px;
+      background: #dce7ff;
+      font-size: 16px;
+    }
+  </style>
+</head>
+<body>
+  <main class="game-wrap">
+    <h1>🏜️ عدّاء الصحراء</h1>
+
+    <div class="panel">
+      <span>النقاط: <b id="score">0</b></span>
+      <span>أفضل نتيجة: <b id="best">0</b></span>
+      <span id="status">استعد!</span>
+    </div>
+
+    <canvas id="game" width="900" height="420"></canvas>
+    <button id="jumpBtn" type="button">اقفز</button>
+
+    <p class="help">على الهاتف: اضغط زر «اقفز» أو المس ساحة اللعبة. على الكمبيوتر: Space أو ↑.</p>
+    <button id="restart" type="button">ابدأ من جديد</button>
+  </main>
+
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+  const statusEl = document.getElementById("status");
+  const jumpBtn = document.getElementById("jumpBtn");
+  const restartBtn = document.getElementById("restart");
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const groundY = 340;
+  const player = { x: 110, y: groundY - 52, w: 42, h: 52, vy: 0, onGround: true };
+
+  let obstacles = [];
+  let gems = [];
+  let particles = [];
+  let score = 0;
+  let speed = 5;
+  let spawnTimer = 70;
+  let gemTimer = 100;
+  let running = false;
+  let gameOver = false;
+  let lastTime = 0;
+  let world = 0;
+  let best = 0;
+
+  try {
+    best = Number(localStorage.getItem("desertRunnerBest")) || 0;
+  } catch (_) {}
+
+  bestEl.textContent = best;
+
+  function reset() {
+    score = 0;
+    speed = 5;
+    spawnTimer = 65;
+    gemTimer = 90;
+    obstacles = [];
+    gems = [];
+    particles = [];
+    player.y = groundY - player.h;
+    player.vy = 0;
+    player.onGround = true;
+    running = true;
+    gameOver = false;
+    lastTime = 0;
+    statusEl.textContent = "انطلق!";
+    scoreEl.textContent = "0";
+    requestAnimationFrame(loop);
+  }
+
+  function jump() {
+    if (!running) {
+      reset();
+      return;
+    }
+
+    if (player.onGround) {
+      player.vy = -13.2;
+      player.onGround = false;
+    }
+  }
+
+  window.addEventListener("keydown", e => {
+    if (["Space", "ArrowUp", "KeyW"].includes(e.code)) {
+      e.preventDefault();
+      if (!e.repeat) jump();
+    }
+  });
+
+  canvas.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    jump();
+  });
+
+  jumpBtn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    jump();
+  });
+
+  restartBtn.addEventListener("click", reset);
+
+  function hit(a, b) {
+    return a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y;
+  }
+
+  function addObstacle() {
+    const tall = Math.random() < 0.35;
+    const h = tall ? 58 : 36 + Math.random() * 15;
+    const w = tall ? 30 : 38 + Math.random() * 20;
+    obstacles.push({ x: W + 20, y: groundY - h, w, h, tall });
+  }
+
+  function addGem() {
+    gems.push({
+      x: W + 20,
+      y: groundY - 75 - Math.random() * 90,
+      r: 11,
+      spin: 0
+    });
+  }
+
+  function drawBackground() {
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#82c9e7");
+    sky.addColorStop(1, "#f6d79b");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = "#ffe59a";
+    ctx.beginPath();
+    ctx.arc(735, 85, 38, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#d2aa72";
+    ctx.beginPath();
+    ctx.moveTo(0, 280);
+    for (let x = 0; x <= W; x += 80) {
+      ctx.quadraticCurveTo(
+        x + 40,
+        225 + Math.sin(x * 0.02) * 20,
+        x + 80,
+        280
+      );
+    }
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.fill();
+
+    ctx.fillStyle = "#c8894e";
+    ctx.fillRect(0, groundY, W, H - groundY);
+    ctx.fillStyle = "#edb96e";
+    ctx.fillRect(0, groundY, W, 8);
+
+    ctx.strokeStyle = "#ad713f";
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 18; i++) {
+      const x = ((i * 75 - world * 1.5) % (W + 75) + W + 75) % (W + 75);
+      const y = groundY + 25 + (i % 3) * 16;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 20, y);
+      ctx.stroke();
+    }
+  }
+
+  function drawPlayer() {
+    ctx.fillStyle = "#70472c55";
+    ctx.beginPath();
+    ctx.ellipse(player.x + 22, groundY + 2, 25, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#293e69";
+    ctx.fillRect(player.x + 5, player.y + 15, 32, 31);
+
+    ctx.fillStyle = "#f1a96f";
+    ctx.beginPath();
+    ctx.arc(player.x + 23, player.y + 12, 15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#e45f4f";
+    ctx.fillRect(player.x + 9, player.y + 20, 30, 7);
+    ctx.fillRect(player.x + 5, player.y + 24, 12, 6);
+
+    ctx.fillStyle = "#17243c";
+    ctx.beginPath();
+    ctx.arc(player.x + 29, player.y + 11, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    const step = running && player.onGround ? Math.sin(world * 0.16) * 5 : 0;
+    ctx.strokeStyle = "#263654";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(player.x + 14, player.y + 44);
+    ctx.lineTo(player.x + 11 + step, player.y + 52);
+    ctx.moveTo(player.x + 29, player.y + 44);
+    ctx.lineTo(player.x + 31 - step, player.y + 52);
+    ctx.stroke();
+  }
+
+  function drawObstacle(o) {
+    ctx.fillStyle = o.tall ? "#6b5147" : "#795b4b";
+    ctx.beginPath();
+    ctx.moveTo(o.x, groundY);
+    ctx.quadraticCurveTo(o.x + 3, o.y + 5, o.x + o.w * 0.45, o.y);
+    ctx.quadraticCurveTo(o.x + o.w - 2, o.y + 5, o.x + o.w, groundY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#967461";
+    ctx.fillRect(o.x + o.w * 0.25, o.y + 12, 5, 4);
+  }
+
+  function drawGem(g) {
+    ctx.save();
+    ctx.translate(g.x, g.y);
+    ctx.rotate(Math.sin(g.spin) * 0.18);
+    ctx.fillStyle = "#43f0d0";
+    ctx.strokeStyle = "#e0fff8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(11, -3);
+    ctx.lineTo(7, 11);
+    ctx.lineTo(-7, 11);
+    ctx.lineTo(-11, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawOverlay(title, subtitle) {
+    ctx.fillStyle = "#10182ab8";
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 42px system-ui";
+    ctx.fillText(title, W / 2, 175);
+    ctx.font = "22px system-ui";
+    ctx.fillText(subtitle, W / 2, 220);
+    ctx.font = "17px system-ui";
+    ctx.fillText("اضغط زر القفز للبدء", W / 2, 265);
+  }
+
+  function update(dt) {
+    const frame = Math.min(dt / 16.67, 2);
+    world += speed * frame;
+    speed = Math.min(10, speed + 0.0015 * frame);
+    score += 0.12 * frame;
+    scoreEl.textContent = Math.floor(score);
+
+    player.vy += 0.68 * frame;
+    player.y += player.vy * frame;
+
+    if (player.y + player.h >= groundY) {
+      player.y = groundY - player.h;
+      player.vy = 0;
+      player.onGround = true;
+    }
+
+    spawnTimer -= frame;
+    if (spawnTimer <= 0) {
+      addObstacle();
+      spawnTimer = Math.max(38, 70 + Math.random() * 48 - (speed - 5) * 3);
+    }
+
+    gemTimer -= frame;
+    if (gemTimer <= 0) {
+      addGem();
+      gemTimer = 95 + Math.random() * 75;
+    }
+
+    obstacles.forEach(o => o.x -= speed * frame);
+    gems.forEach(g => {
+      g.x -= speed * frame;
+      g.spin += 0.08 * frame;
+    });
+
+    obstacles = obstacles.filter(o => o.x + o.w > -10);
+    gems = gems.filter(g => g.x + g.r > -10);
+
+    const playerBox = {
+      x: player.x + 7,
+      y: player.y + 5,
+      w: player.w - 12,
+      h: player.h - 7
+    };
+
+    for (const o of obstacles) {
+      const obstacleBox = {
+        x: o.x + 5,
+        y: o.y + 7,
+        w: o.w - 10,
+        h: o.h - 7
+      };
+
+      if (hit(playerBox, obstacleBox)) {
+        gameOver = true;
+        running = false;
+
+        const finalScore = Math.floor(score);
+        if (finalScore > best) {
+          best = finalScore;
+          bestEl.textContent = best;
+          try {
+            localStorage.setItem("desertRunnerBest", String(best));
+          } catch (_) {}
+        }
+
+        statusEl.textContent = "انتهت اللعبة";
+        return;
+      }
+    }
+
+    gems = gems.filter(g => {
+      const box = { x: g.x - 10, y: g.y - 10, w: 20, h: 20 };
+      if (hit(playerBox, box)) {
+        score += 25;
+        for (let i = 0; i < 6; i++) {
+          particles.push({
+            x: g.x,
+            y: g.y,
+            vx: (Math.random() - 0.5) * 4,
+            vy: (Math.random() - 0.5) * 4,
+            life: 20
+          });
+        }
+        return false;
+      }
+      return true;
+    });
+
+    particles.forEach(p => {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life--;
+    });
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function draw() {
+    drawBackground();
+    gems.forEach(drawGem);
+    obstacles.forEach(drawObstacle);
+
+    particles.forEach(p => {
+      ctx.globalAlpha = p.life / 20;
+      ctx.fillStyle = "#baffef";
+      ctx.fillRect(p.x, p.y, 5, 5);
+      ctx.globalAlpha = 1;
+    });
+
+    drawPlayer();
+
+    if (!running && !gameOver) {
+      drawOverlay("عدّاء الصحراء", "اقفز فوق الصخور واجمع البلورات");
+    }
+    if (gameOver) {
+      drawOverlay("انتهت اللعبة!", "نتيجتك: " + Math.floor(score));
+    }
+  }
+
+  function loop(time) {
+    if (!running) return;
+
+    const dt = lastTime ? Math.min(time - lastTime, 40) : 16.67;
+    lastTime = time;
+    update(dt);
+    draw();
+
+    if (running) requestAnimationFrame(loop);
+    else draw();
+  }
+
+  draw();
+})();
+</script>
+</body>
+</html>
